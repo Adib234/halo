@@ -18,7 +18,7 @@
 
 ## Reward
 
-The final query is the last fenced block of the final reply, a ```` ```sql ```` block preferred. Its rows and the reference's are compared as sets, BIRD's execution accuracy: row order and duplicates do not count, and the columns must match. A reply with no block, a query that fails or runs past `query_timeout`, or one returning more than `max_grading_rows` rows grades 0. A reference that cannot run voids the episode, so it leaves the group baseline. Reference results are cached per process.
+The final query is the last fenced block of the final reply, a ```` ```sql ```` block preferred. Its rows and the reference's are compared as sets, BIRD's execution accuracy: row order and duplicates do not count, and the columns must match. A reply with no block, a query that fails or runs past `query_timeout`, or one returning more than `max_grading_rows` rows grades 0. A reference that cannot run voids the episode, so it leaves the group baseline. Reference results are cached per process. Tool calls earn nothing on their own (`tool_success_reward` defaults to 0), and the results of the turn before the last tell the policy to answer, since an episode that spends its last turn on a call has no query to grade.
 
 ## Options
 

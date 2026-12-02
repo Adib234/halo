@@ -10,6 +10,7 @@ import pytest
 from halo.environments.episodes.episode_keys import EPISODE_INVALID_KEY
 from halo.environments.registry import build_environment
 from halo.environments.tasks.sql import (
+    FINAL_TURN_NOTE,
     QueryError,
     SqlEnvironment,
     execute_readonly_query,
@@ -90,6 +91,25 @@ def test_execute_sql_shows_rows_and_reports_errors_as_observations(database_root
     observations = [m.content for m in env.get_trajectories(episode_ids)[0].messages if m.role == "tool"]
     assert observations[0] == "name\nToronto\nOttawa\n(only the first 2 rows are shown)"
     assert observations[1].startswith("Error: no such table: town")
+
+
+def test_the_turn_before_the_last_tells_the_model_to_answer(database_root):
+    env = _env(database_root, max_turns=3)
+    episode_ids = _episode(env)
+    env.step(episode_ids, [""], [{"tool_calls": [_tool_call("SELECT 1")]}])
+    env.step(episode_ids, [""], [{"tool_calls": [_tool_call("SELECT 2", "call_2")]}])
+    observations = [m.content for m in env.get_trajectories(episode_ids)[0].messages if m.role == "tool"]
+    assert not observations[0].endswith(FINAL_TURN_NOTE)
+    assert observations[1].endswith(FINAL_TURN_NOTE)
+    reply = "```sql\nSELECT name FROM city WHERE population > 1000000\n```"
+    assert _final_reward(env, episode_ids, reply).total_reward == 1.0
+
+
+def test_tool_calls_earn_nothing_on_their_own(database_root):
+    env = _env(database_root)
+    episode_ids = _episode(env)
+    env.step(episode_ids, [""], [{"tool_calls": [_tool_call("SELECT 1")]}])
+    assert _final_reward(env, episode_ids, "no query").total_reward == 0.0
 
 
 def test_the_database_cannot_be_written_or_attached(database_root, tmp_path):

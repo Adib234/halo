@@ -39,6 +39,9 @@ _PROGRESS_CHECK_INSTRUCTIONS = 10_000
 _DENIED_ACTIONS = frozenset({sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH})
 _MAX_CELL_CHARS = 100
 _FENCED_BLOCK = re.compile(r"```[ \t]*([A-Za-z]*)[ \t]*\n(.*?)```", re.DOTALL)
+FINAL_TURN_NOTE = (
+    "\n\nThis was the last tool call of this task. Reply now with your final query in a ```sql code block."
+)
 
 
 class QueryError(Exception):
@@ -155,6 +158,8 @@ class SqlEnvironment(NativeToolUseEnvironment):
     and its ``answer`` holds the reference query; the grade is 1 when the final query's rows equal the reference's."""
 
     DEFAULT_MAX_TURNS = 6
+    # Only the execution grade pays: a fee per successful call would pay exploring for its own sake.
+    DEFAULT_TOOL_SUCCESS_REWARD = 0.0
     requires_answer = True
 
     def __init__(
@@ -211,6 +216,14 @@ class SqlEnvironment(NativeToolUseEnvironment):
         except QueryError as e:
             return f"Error: {e}"
         return format_query_result(columns, rows, more)
+
+    def _record_tool_interaction(self, results, trajectory: Trajectory) -> dict[str, Any]:
+        """The results of the turn before the last carry :data:`FINAL_TURN_NOTE`: an episode that spends its last turn
+        on another call ends with no query to grade."""
+        info = super()._record_tool_interaction(results, trajectory)
+        if results and trajectory.num_turns == self.max_turns - 1:
+            trajectory.messages[-1].content += FINAL_TURN_NOTE
+        return info
 
     def _final_answer(self, trajectory: Trajectory) -> str | None:
         if not trajectory.info.get(COMPLETED_KEY):
