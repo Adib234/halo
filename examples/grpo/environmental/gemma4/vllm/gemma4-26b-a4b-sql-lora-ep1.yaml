@@ -1,5 +1,5 @@
 # Environmental GRPO — Gemma-4 26B-A4B on text-to-SQL (sql env: execute_sql over a read-only SQLite database, graded by
-# execution match), LoRA (r=32, attention projections), no EP, thinking off, KL-free (IS bands as the trust region).
+# execution match), LoRA (r=64, attention projections), no EP, thinking off, KL-free (IS bands as the trust region).
 # Adapters land on the language model only, as in the code-contests LoRA recipe.
 # Serve with: --moe-backend triton --enable-auto-tool-choice --tool-call-parser gemma4 --reasoning-parser gemma4 on the
 #   patched vllm-server image --chat-template /jinja-templates/gemma4/gemma4-reasoning-effort.jinja (the file
@@ -19,10 +19,10 @@ attn_implementation: sdpa  # only viable backend (global_head_dim=512; mem-effic
 # --- Parallelism (1 train GPU) ---
 expert_parallel_size: 1
 
-# --- LoRA (r=32, attention projections only) ---
+# --- LoRA (r=64, attention projections only; the code-contests LoRA recipe's measured setting) ---
 use_peft: true
-lora_r: 32
-lora_alpha: 64
+lora_r: 64
+lora_alpha: 128
 lora_target_modules:
 - q_proj
 - k_proj
@@ -95,7 +95,7 @@ mask_truncated_completions: false
 per_device_train_batch_size: 1
 gradient_accumulation_steps: 64  # 64 episodes (8 prompts x 8) per step; must divide by num_generations
 max_steps: 120
-learning_rate: 5.0e-06
+learning_rate: 3.0e-06      # the code-contests LoRA recipe's measured rate
 lr_scheduler_type: cosine
 warmup_steps: 5
 
