@@ -105,6 +105,18 @@ def test_the_turn_before_the_last_tells_the_model_to_answer(database_root):
     assert _final_reward(env, episode_ids, reply).total_reward == 1.0
 
 
+def test_an_episode_that_ends_on_a_call_is_graded_by_its_last_query(database_root):
+    env = _env(database_root, max_turns=2)
+    right = _episode(env)
+    env.step(right, [""], [{"tool_calls": [_tool_call("SELECT name FROM city")]}])
+    env.step(right, [""], [{"tool_calls": [_tool_call(_REFERENCE, "call_2")]}])
+    assert env.get_trajectories(right)[0].total_reward == 1.0
+    wrong = _episode(env)
+    env.step(wrong, [""], [{"tool_calls": [_tool_call(_REFERENCE)]}])
+    env.step(wrong, [""], [{"tool_calls": [_tool_call("SELECT name FROM city", "call_2")]}])
+    assert env.get_trajectories(wrong)[0].total_reward == 0.0
+
+
 def test_tool_calls_earn_nothing_on_their_own(database_root):
     env = _env(database_root)
     episode_ids = _episode(env)

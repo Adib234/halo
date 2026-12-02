@@ -24,6 +24,7 @@ DB_ID_KEY = "db_id"
 DATABASE_PATH_KEY = "database_path"
 EXPECTED_SQL_KEY = "expected_sql"
 FINAL_SQL_KEY = "final_sql"
+LAST_QUERY_KEY = "last_query"
 
 SQL_SYSTEM_PROMPT = (
     "You are an expert data analyst. You answer a question about a SQLite database by writing one SQLite query.\n\n"
@@ -155,7 +156,8 @@ def render_sql_task(database_path: str | Path, question: str, evidence: str = ""
 
 class SqlEnvironment(NativeToolUseEnvironment):
     """Answer a question about one SQLite database. The row's ``db_id`` names the database under ``database_root``
-    and its ``answer`` holds the reference query; the grade is 1 when the final query's rows equal the reference's."""
+    and its ``answer`` holds the reference query; the grade is 1 when the graded query's rows equal the reference's.
+    The graded query is the final reply's, or the last one run when the episode reaches ``max_turns`` without one."""
 
     DEFAULT_MAX_TURNS = 6
     # Only the execution grade pays: a fee per successful call would pay exploring for its own sake.
@@ -209,6 +211,7 @@ class SqlEnvironment(NativeToolUseEnvironment):
         trajectory = self.active_trajectory()
         if trajectory is None:
             raise RuntimeError("execute_sql runs only inside an episode, which names its database.")
+        trajectory.info[LAST_QUERY_KEY] = query
         try:
             columns, rows, more = execute_readonly_query(
                 trajectory.info[DATABASE_PATH_KEY], query, timeout=self.query_timeout, max_rows=self.max_result_rows
@@ -225,10 +228,14 @@ class SqlEnvironment(NativeToolUseEnvironment):
             trajectory.messages[-1].content += FINAL_TURN_NOTE
         return info
 
+    def _graded_query(self, trajectory: Trajectory) -> str | None:
+        """The final reply's query, or the last query run when the episode ended at the turn limit with no reply."""
+        if trajectory.info.get(COMPLETED_KEY):
+            return find_final_sql(trajectory.info.get("final_response", ""))
+        return trajectory.info.get(LAST_QUERY_KEY) if trajectory.num_turns >= self.max_turns else None
+
     def _final_answer(self, trajectory: Trajectory) -> str | None:
-        if not trajectory.info.get(COMPLETED_KEY):
-            return None
-        return find_final_sql(trajectory.info.get("final_response", ""))
+        return self._graded_query(trajectory)
 
     def _scoring_reference(self, trajectory: Trajectory) -> Any:
         return trajectory.info.get(EXPECTED_SQL_KEY)
@@ -237,9 +244,7 @@ class SqlEnvironment(NativeToolUseEnvironment):
         expected = trajectory.info.get(EXPECTED_SQL_KEY)
         if expected is None:
             return self._null_answer_grade(trajectory)
-        if not trajectory.info.get(COMPLETED_KEY):
-            return EpisodeGrade(0.0)
-        final_sql = find_final_sql(trajectory.info.get("final_response", ""))
+        final_sql = self._graded_query(trajectory)
         trajectory.info[FINAL_SQL_KEY] = final_sql
         if final_sql is None:
             return EpisodeGrade(0.0)
