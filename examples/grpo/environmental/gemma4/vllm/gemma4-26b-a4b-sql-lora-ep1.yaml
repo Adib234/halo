@@ -1,0 +1,122 @@
+# Environmental GRPO — Gemma-4 26B-A4B on text-to-SQL (sql env: execute_sql over a read-only SQLite database, graded by
+# execution match), LoRA (r=32, attention projections), no EP, thinking off, KL-free (IS bands as the trust region).
+# Adapters land on the language model only, as in the code-contests LoRA recipe.
+# Serve with: --moe-backend triton --enable-auto-tool-choice --tool-call-parser gemma4 --reasoning-parser gemma4 on the
+#   patched vllm-server image --chat-template /jinja-templates/gemma4/gemma4-reasoning-effort.jinja (the file
+#   chat_template: pins below) --weight-transfer-config '{"backend":"nccl"}' --return-tokens-as-token-ids
+#   (sql is a native-tool env: a server with no tool parser 400s every rollout).
+# Data: scripts/environments/preparation/prepare_sql_dataset.py, then select_sql_training_rows.py
+#   (agent-docs/training-methods/async-grpo/environments/tasks/sql.md).
+# Launch: start 1 vLLM server on GPU 1, then CUDA_VISIBLE_DEVICES=0 torchrun --nproc_per_node=1
+#   scripts/training/grpo/environmental.py <this config>
+
+# --- Model ---
+model_name_or_path: google/gemma-4-26B-A4B-it
+chat_template: jinja-templates/gemma4/gemma4-reasoning-effort.jinja  # reads enable_thinking; serve the same file
+force_chat_template: true
+attn_implementation: sdpa  # only viable backend (global_head_dim=512; mem-efficient SDPA auto-forced)
+
+# --- Parallelism (1 train GPU) ---
+expert_parallel_size: 1
+
+# --- LoRA (r=32, attention projections only) ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+
+# --- Environment ---
+environment_type: sql
+max_turns: null              # the class's 6
+context_fields:
+- db_id
+environment_kwargs:
+  database_root: /data/synsql  # <db_id>/<db_id>.sqlite for every training database, on the trainer node
+  query_timeout: 10
+  max_length_cutoff_recoveries: 1
+
+# --- Rewards ---
+rewards:
+  - source: environment
+
+# --- Ray Workers ---
+rollout_actor_budget: 64
+max_concurrent_rollouts: 64
+
+# --- vLLM Server ---
+rollout_server_configs:
+- url: "http://localhost:8000"
+  group_port: 51216
+rollout_connection_timeout: 180.0
+request_timeout: 300.0        # per turn
+max_retries: 1
+episode_timeout: 1200         # (1 + max_retries) x request_timeout fits inside it
+
+# --- Rollout Generation ---
+rollout_thinking: false       # the base model is measured without a reasoning block
+rollout_temperature: 1.0      # on-policy; the trainer and the engine's IS reference score at this temperature
+rollout_top_p: 1.0
+rollout_max_tokens: 2048      # per turn: a query and a sentence, with room to spare
+rollout_max_episode_tokens: 8192
+
+# --- Prefetch ---
+enable_prefetch: true         # one-step staleness corrected by the sampling-logprob IS ratio
+
+# --- Dataset ---
+dataset:
+- /data/sql-dataset/train.jsonl
+
+# --- Sequence Lengths ---
+max_prompt_length: null
+
+# --- GRPO objective: KL-free, bands as the trust region ---
+num_generations: 8
+use_chunked_grpo_logprobs: true  # required for gemma-4 (~262k vocab)
+loss_type: dapo
+beta: 0.0
+num_iterations: 1
+epsilon: 0.2
+isr_geo_band_min: 0.95
+isr_geo_band_max: 1.05
+isr_veto_min: 1.0e-4
+isr_opsm_delta: 0.05
+skip_update_masked_frac: 0.4
+early_stop_on_skipped_updates: true
+scale_rewards_std_floor: 0.2
+scale_rewards: batch
+drop_degenerate_groups: true
+balance_token_mass: true
+top_entropy_quantile: 1.0
+mask_truncated_completions: false
+
+# --- Training ---
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 64  # 64 episodes (8 prompts x 8) per step; must divide by num_generations
+max_steps: 120
+learning_rate: 5.0e-06
+lr_scheduler_type: cosine
+warmup_steps: 5
+
+# --- Optimization ---
+moe_balancing: none
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+fp32_grad_reduce: true
+
+# --- Output ---
+output_dir: checkpoints/env-grpo-gemma4-26b-a4b-sql-lora-ep1
+save_steps: 20
+save_total_limit: 6
+save_only_model: true
+
+# --- Eval (scored separately with eval_env.py on the held-out splits) ---
+eval_strategy: "no"
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none

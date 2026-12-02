@@ -158,7 +158,7 @@ def _write(rows: list[dict], path: Path) -> None:
 
 
 def parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p = argparse.ArgumentParser(description="Build the sql environment's training and test datasets.")
     p.add_argument("--synsql_parquet", required=True, help="RLVR-SynSQL-2.5M parquet: a local path or hf:// path.")
     p.add_argument("--synsql_database_root", required=True, help="SynSQL-2.5M databases/ directory.")
     p.add_argument("--bird_questions", required=True, help="BIRD mini-dev SQLite JSONL: a local path or hf:// path.")
