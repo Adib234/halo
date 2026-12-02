@@ -1,0 +1,152 @@
+#!/usr/bin/env python
+"""The ``sql`` environment: ``execute_sql`` explores a read-only database, and the grade compares the final query's
+result rows with the reference query's as sets."""
+
+import json
+import sqlite3
+
+import pytest
+
+from halo.environments.episodes.episode_keys import EPISODE_INVALID_KEY
+from halo.environments.registry import build_environment
+from halo.environments.tasks.sql import (
+    QueryError,
+    SqlEnvironment,
+    execute_readonly_query,
+    find_final_sql,
+    render_sql_task,
+)
+
+_REFERENCE = "SELECT name FROM city WHERE population > 1000000"
+
+
+@pytest.fixture
+def database_root(tmp_path):
+    root = tmp_path / "databases"
+    (root / "geo").mkdir(parents=True)
+    connection = sqlite3.connect(root / "geo" / "geo.sqlite")
+    connection.executescript(
+        """
+        CREATE TABLE city (id INTEGER PRIMARY KEY, name TEXT, population INTEGER);
+        INSERT INTO city VALUES (1, 'Toronto', 2794356), (2, 'Ottawa', 1017449), (3, 'Halifax', 439819);
+        """
+    )
+    connection.commit()
+    connection.close()
+    return root
+
+
+def _env(database_root, **kwargs):
+    return build_environment("sql", {"database_root": str(database_root), **kwargs})
+
+
+def _tool_call(query, call_id="call_1"):
+    return {"id": call_id, "function": {"name": "execute_sql", "arguments": json.dumps({"query": query})}}
+
+
+def _episode(env, reference=_REFERENCE, db_id="geo"):
+    episode_ids, _ = env.reset(
+        ["Which cities have more than a million people?"], [{"answer": reference, "db_id": db_id}]
+    )
+    return episode_ids
+
+
+def _final_reward(env, episode_ids, reply):
+    env.step(episode_ids, [reply])
+    trajectory = env.get_trajectories(episode_ids)[0]
+    assert trajectory.done
+    return trajectory
+
+
+def test_a_final_query_with_the_reference_rows_grades_1_in_any_order(database_root):
+    env = _env(database_root)
+    episode_ids = _episode(env)
+    reply = "```sql\nSELECT name FROM city WHERE population >= 1017449 ORDER BY name DESC\n```"
+    assert _final_reward(env, episode_ids, reply).total_reward == 1.0
+
+
+def test_a_final_query_with_other_rows_or_extra_columns_grades_0(database_root):
+    env = _env(database_root)
+    wrong_rows = _episode(env)
+    assert _final_reward(env, wrong_rows, "```sql\nSELECT name FROM city\n```").total_reward == 0.0
+    extra_column = _episode(env)
+    reply = "```sql\nSELECT name, population FROM city WHERE population > 1000000\n```"
+    assert _final_reward(env, extra_column, reply).total_reward == 0.0
+
+
+def test_a_reply_without_a_code_block_or_with_a_failing_query_grades_0(database_root):
+    env = _env(database_root)
+    no_block = _episode(env)
+    assert _final_reward(env, no_block, "SELECT name FROM city WHERE population > 1000000").total_reward == 0.0
+    failing = _episode(env)
+    assert _final_reward(env, failing, "```sql\nSELECT name FROM town\n```").total_reward == 0.0
+
+
+def test_execute_sql_shows_rows_and_reports_errors_as_observations(database_root):
+    env = _env(database_root, max_result_rows=2)
+    episode_ids = _episode(env)
+    env.step(episode_ids, [""], [{"tool_calls": [_tool_call("SELECT name FROM city ORDER BY id")]}])
+    env.step(episode_ids, [""], [{"tool_calls": [_tool_call("SELECT * FROM town", "call_2")]}])
+    observations = [m.content for m in env.get_trajectories(episode_ids)[0].messages if m.role == "tool"]
+    assert observations[0] == "name\nToronto\nOttawa\n(only the first 2 rows are shown)"
+    assert observations[1].startswith("Error: no such table: town")
+
+
+def test_the_database_cannot_be_written_or_attached(database_root, tmp_path):
+    path = database_root / "geo" / "geo.sqlite"
+    with pytest.raises(QueryError, match="readonly"):
+        execute_readonly_query(path, "DELETE FROM city", timeout=5, max_rows=10)
+    with pytest.raises(QueryError, match="not authorized"):
+        execute_readonly_query(path, f"ATTACH DATABASE '{tmp_path / 'other.sqlite'}' AS other", timeout=5, max_rows=10)
+    assert execute_readonly_query(path, "SELECT count(*) FROM city", timeout=5, max_rows=10)[1] == [(3,)]
+
+
+def test_a_query_past_its_deadline_is_stopped(database_root):
+    runaway = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n"
+    with pytest.raises(QueryError, match="longer than"):
+        execute_readonly_query(database_root / "geo" / "geo.sqlite", runaway, timeout=0.2, max_rows=10)
+
+
+def test_a_failing_reference_leaves_the_baseline_instead_of_grading_the_episode(database_root):
+    env = _env(database_root)
+    episode_ids = _episode(env, reference="SELECT name FROM missing_table")
+    trajectory = _final_reward(env, episode_ids, "```sql\nSELECT name FROM city\n```")
+    assert trajectory.info[EPISODE_INVALID_KEY]
+
+
+def test_a_graded_query_over_the_row_cap_grades_0(database_root):
+    env = _env(database_root, max_grading_rows=2)
+    episode_ids = _episode(env, reference="SELECT name FROM city WHERE id = 1")
+    assert _final_reward(env, episode_ids, "```sql\nSELECT name FROM city\n```").total_reward == 0.0
+
+
+def test_an_unknown_database_or_a_missing_db_id_fails_at_episode_start(database_root):
+    env = _env(database_root)
+    with pytest.raises(FileNotFoundError, match="nowhere"):
+        env.reset(["q"], [{"answer": _REFERENCE, "db_id": "nowhere"}])
+    with pytest.raises(ValueError, match="db_id"):
+        env.reset(["q"], [{"answer": _REFERENCE}])
+
+
+def test_construction_refuses_a_missing_database_root(tmp_path):
+    with pytest.raises(FileNotFoundError, match="database_root"):
+        SqlEnvironment(database_root=str(tmp_path / "absent"))
+
+
+def test_the_final_sql_is_the_last_sql_block():
+    reply = "Draft:\n```sql\nSELECT 1\n```\nFinal:\n```sql\nSELECT 2;\n```\n```text\nnot sql\n```"
+    assert find_final_sql(reply) == "SELECT 2;"
+    assert find_final_sql("```\nSELECT 3\n```") == "SELECT 3"
+    assert find_final_sql("no code here") is None
+
+
+def test_the_task_shows_the_schema_example_rows_knowledge_and_question(database_root):
+    task = render_sql_task(database_root / "geo" / "geo.sqlite", "How many cities?", "A city is a row of city.")
+    assert "CREATE TABLE city (id INTEGER PRIMARY KEY, name TEXT, population INTEGER);" in task
+    assert "id | name | population\n1 | Toronto | 2794356" in task
+    assert task.endswith("External knowledge: A city is a row of city.\n\nQuestion: How many cities?")
+    assert "External knowledge" not in render_sql_task(database_root / "geo" / "geo.sqlite", "How many cities?")
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))
