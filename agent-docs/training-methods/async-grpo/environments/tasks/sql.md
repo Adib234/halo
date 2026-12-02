@@ -14,7 +14,7 @@
 
 ## Databases
 
-`database_root` holds `<db_id>/<db_id>.sqlite`, the layout of the BIRD, Spider and SynSQL releases. Every actor node needs the directory at the same path. Each query opens its own read-only connection; `ATTACH` and `DETACH` are refused, and a query running past `query_timeout` seconds is stopped.
+`database_root` holds `<db_id>/<db_id>.sqlite`, the layout of the BIRD, Spider and SynSQL releases. Every actor node needs the directory at the same path; the backend probe (`verify_backend`) refuses a root that is not a directory on the launching host. Each query opens its own read-only connection; `ATTACH` and `DETACH` are refused, and a query running past `query_timeout` seconds is stopped.
 
 ## Reward
 

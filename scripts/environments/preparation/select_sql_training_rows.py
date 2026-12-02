@@ -28,7 +28,9 @@ def parse_args() -> argparse.Namespace:
         "--candidates", required=True, type=Path, help="train_candidates.jsonl from prepare_sql_dataset.py."
     )
     p.add_argument("--screen_results", required=True, type=Path, help="eval_env.py --output_path over the candidates.")
-    p.add_argument("--output", required=True, type=Path)
+    p.add_argument(
+        "--output", required=True, type=Path, help="The kept rows; a .report.json with the histogram goes beside it."
+    )
     p.add_argument("--min_solved", type=int, default=1, help="Fewest solved samples a kept question has.")
     p.add_argument("--max_unsolved", type=int, default=1, help="Fewest unsolved samples a kept question has.")
     return p.parse_args()

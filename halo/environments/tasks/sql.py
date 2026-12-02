@@ -179,8 +179,6 @@ class SqlEnvironment(NativeToolUseEnvironment):
         require_text(owner, database_root=database_root)
         require_finite(owner, gt=0, query_timeout=query_timeout)
         require_int(owner, ge=1, max_result_rows=max_result_rows, max_grading_rows=max_grading_rows)
-        if not Path(database_root).is_dir():
-            raise FileNotFoundError(f"{owner}: database_root {database_root!r} is not a directory.")
         self.database_root = database_root
         self.query_timeout = float(query_timeout)
         self.max_result_rows = max_result_rows
@@ -194,6 +192,12 @@ class SqlEnvironment(NativeToolUseEnvironment):
             )
         )
         super().__init__(tool_registry=registry, system_prompt=system_prompt or SQL_SYSTEM_PROMPT, **kwargs)
+
+    def verify_backend(self) -> None:
+        """Raises when ``database_root`` is not a directory on this host, so a wrong path fails the launch."""
+        super().verify_backend()
+        if not Path(self.database_root).is_dir():
+            raise FileNotFoundError(f"{type(self).__name__}: database_root {self.database_root!r} is not a directory.")
 
     def _reset_single(self, prompt: str | list[dict[str, str]], context: dict[str, Any] | None = None) -> Trajectory:
         trajectory = super()._reset_single(prompt, context)

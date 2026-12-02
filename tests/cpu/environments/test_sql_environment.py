@@ -160,9 +160,10 @@ def test_an_unknown_database_or_a_missing_db_id_fails_at_episode_start(database_
         env.reset(["q"], [{"answer": _REFERENCE}])
 
 
-def test_construction_refuses_a_missing_database_root(tmp_path):
+def test_the_backend_probe_refuses_a_missing_database_root(tmp_path, database_root):
     with pytest.raises(FileNotFoundError, match="database_root"):
-        SqlEnvironment(database_root=str(tmp_path / "absent"))
+        SqlEnvironment(database_root=str(tmp_path / "absent")).verify_backend()
+    SqlEnvironment(database_root=str(database_root)).verify_backend()
 
 
 def test_the_final_sql_is_the_last_sql_block():

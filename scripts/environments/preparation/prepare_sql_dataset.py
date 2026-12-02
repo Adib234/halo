@@ -163,15 +163,22 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--synsql_database_root", required=True, help="SynSQL-2.5M databases/ directory.")
     p.add_argument("--bird_questions", required=True, help="BIRD mini-dev SQLite JSONL: a local path or hf:// path.")
     p.add_argument("--bird_database_root", required=True, help="BIRD mini-dev dev_databases/ directory.")
-    p.add_argument("--output_dir", required=True)
+    p.add_argument(
+        "--output_dir", required=True, help="Where the JSONL splits, the overlap drops and manifest.json go."
+    )
     p.add_argument("--train_candidates", type=int, default=3000, help="Training candidates, one per database.")
     p.add_argument("--synsql_test", type=int, default=500, help="SynSQL test questions, one per held-out database.")
     p.add_argument("--test_database_fraction", type=float, default=0.02, help="SynSQL databases held out.")
     p.add_argument("--keep_fraction", type=float, default=0.02, help="Share of SynSQL rows read as candidates.")
     p.add_argument("--max_reference_rows", type=int, default=1000, help="Cap on a SynSQL reference's rows.")
-    p.add_argument("--query_timeout", type=float, default=10.0)
-    p.add_argument("--bird_query_timeout", type=float, default=120.0)
-    p.add_argument("--overlap_threshold", type=float, default=0.6)
+    p.add_argument("--query_timeout", type=float, default=10.0, help="Seconds a SynSQL reference query may run.")
+    p.add_argument("--bird_query_timeout", type=float, default=120.0, help="Seconds a BIRD reference query may run.")
+    p.add_argument(
+        "--overlap_threshold",
+        type=float,
+        default=0.6,
+        help="Word 5-gram Jaccard at or above which a training question counts as a test duplicate.",
+    )
     return p.parse_args()
 
 

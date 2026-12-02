@@ -29,9 +29,8 @@ lora_target_modules:
 - v_proj
 - o_proj
 
-# --- Environment ---
+# --- Environment (the class's 6 turns) ---
 environment_type: sql
-max_turns: null              # the class's 6
 context_fields:
 - db_id
 environment_kwargs:
@@ -52,9 +51,8 @@ rollout_server_configs:
 - url: "http://localhost:8000"
   group_port: 51216
 rollout_connection_timeout: 180.0
-request_timeout: 300.0        # per turn
+request_timeout: 300.0        # per turn; (1 + max_retries) x request_timeout fits inside the default episode_timeout
 max_retries: 1
-episode_timeout: 1200         # (1 + max_retries) x request_timeout fits inside it
 
 # --- Rollout Generation ---
 rollout_thinking: false       # the base model is measured without a reasoning block
@@ -113,10 +111,6 @@ save_steps: 20
 save_total_limit: 6
 save_only_model: true
 
-# --- Eval (scored separately with eval_env.py on the held-out splits) ---
-eval_strategy: "no"
-
 # --- Logging ---
 logging_steps: 1
 logging_first_step: true
-report_to: none
