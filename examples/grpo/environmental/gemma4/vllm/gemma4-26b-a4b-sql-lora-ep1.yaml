@@ -60,6 +60,7 @@ rollout_temperature: 1.0      # on-policy; the trainer and the engine's IS refer
 rollout_top_p: 1.0
 rollout_max_tokens: 2048      # per turn: a query and a sentence, with room to spare
 rollout_max_episode_tokens: 8192
+rollout_reasoning_end_token: "<channel|>"  # Gemma 4's reasoning close, the token --reasoning-parser gemma4 forces
 
 # --- Prefetch ---
 enable_prefetch: true         # one-step staleness corrected by the sampling-logprob IS ratio
