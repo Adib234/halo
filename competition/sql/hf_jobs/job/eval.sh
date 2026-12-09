@@ -18,7 +18,7 @@ for pass in ${EVAL_PASSES:-10:1:32}; do
   start=$(date +%s)
   python scripts/environments/inference/eval_env.py \
     --training_config "$RUN_CONFIG" \
-    --context_fields db_id \
+    --dataset "$dataset" --context_fields db_id \
     --base_url "$SERVER_URL/v1" --model "$MODEL" \
     --num_examples "$examples" --num_samples "$samples" --max_workers "$workers" \
     --output_path "$out/$name.json" --save_trajectories "$out/$name.trajectories.jsonl" \
