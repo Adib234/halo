@@ -38,6 +38,11 @@ SQL_SYSTEM_PROMPT = (
 # milliseconds, rare enough to cost nothing on a normal query.
 _PROGRESS_CHECK_INSTRUCTIONS = 10_000
 _DENIED_ACTIONS = frozenset({sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH})
+# The PRAGMAs that may take an argument: they read the schema. SQLite passes an argument, a table name or an assigned
+# value alike, as the authorizer's second string, so any other PRAGMA runs only as a bare read of its value.
+_SCHEMA_PRAGMAS = frozenset(
+    {"table_info", "table_xinfo", "table_list", "index_list", "index_info", "index_xinfo", "foreign_key_list"}
+)
 _MAX_CELL_CHARS = 100
 _FENCED_BLOCK = re.compile(r"```[ \t]*([A-Za-z]*)[ \t]*\n(.*?)```", re.DOTALL)
 FINAL_TURN_NOTE = (
@@ -60,8 +65,18 @@ def resolve_database_path(database_root: str | Path, db_id: str) -> Path:
     return path
 
 
-def _authorize(action: int, *_args: Any) -> int:
-    return sqlite3.SQLITE_DENY if action in _DENIED_ACTIONS else sqlite3.SQLITE_OK
+def _authorize(action: int, arg1: str | None, arg2: str | None, *_args: Any) -> int:
+    if action in _DENIED_ACTIONS:
+        return sqlite3.SQLITE_DENY
+    if action == sqlite3.SQLITE_PRAGMA and arg2 is not None and arg1.lower() not in _SCHEMA_PRAGMAS:
+        return sqlite3.SQLITE_DENY
+    return sqlite3.SQLITE_OK
+
+
+def _connect_readonly(database_path: str | Path, **kwargs: Any) -> sqlite3.Connection:
+    """``immutable=1``: SQLite reads the file as one that never changes, so it takes no lock and looks for no journal,
+    and a writer holding the file cannot block a read."""
+    return sqlite3.connect(f"file:{database_path}?mode=ro&immutable=1", uri=True, **kwargs)
 
 
 def execute_readonly_query(
@@ -69,7 +84,7 @@ def execute_readonly_query(
 ) -> tuple[list[str], list[tuple], bool]:
     """Runs one statement on a read-only connection. Returns the column names, at most ``max_rows`` rows and whether
     more rows exist. Raises :class:`QueryError` on an SQLite error or when the query runs past ``timeout`` seconds."""
-    connection = sqlite3.connect(f"file:{database_path}?mode=ro", uri=True, check_same_thread=False)
+    connection = _connect_readonly(database_path, check_same_thread=False)
     try:
         connection.set_authorizer(_authorize)
         deadline = time.monotonic() + timeout
@@ -130,7 +145,7 @@ def format_query_result(columns: list[str], rows: list[tuple], more: bool) -> st
 def render_sql_task(database_path: str | Path, question: str, evidence: str = "", *, sample_rows: int = 3) -> str:
     """The user turn of a task: every table's ``CREATE`` statement with ``sample_rows`` example rows, the external
     knowledge when there is any, then the question. Training and evaluation data render through it alike."""
-    connection = sqlite3.connect(f"file:{database_path}?mode=ro", uri=True)
+    connection = _connect_readonly(database_path)
     try:
         tables = connection.execute(
             "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%' "
@@ -162,6 +177,8 @@ class SqlEnvironment(NativeToolUseEnvironment):
     DEFAULT_MAX_TURNS = 6
     # Only the execution grade pays: a fee per successful call would pay exploring for its own sake.
     DEFAULT_TOOL_SUCCESS_REWARD = 0.0
+    # A malformed or unknown call costs nothing, as an SQL error does: the grade alone says what a call was worth.
+    DEFAULT_TOOL_ERROR_PENALTY = 0.0
     requires_answer = True
 
     def __init__(
@@ -232,11 +249,24 @@ class SqlEnvironment(NativeToolUseEnvironment):
             trajectory.messages[-1].content += FINAL_TURN_NOTE
         return info
 
+    def rollout_metrics(self, trajectory: Trajectory) -> dict[str, float]:
+        metrics = super().rollout_metrics(trajectory)
+        metrics["outcome/graded_last_query"] = 1.0 if self._is_graded_on_last_query(trajectory) else 0.0
+        return metrics
+
+    def _is_graded_on_last_query(self, trajectory: Trajectory) -> bool:
+        """The episode ended at the turn limit with no reply, after at least one query."""
+        return (
+            not trajectory.info.get(COMPLETED_KEY)
+            and trajectory.num_turns >= self.max_turns
+            and trajectory.info.get(LAST_QUERY_KEY) is not None
+        )
+
     def _graded_query(self, trajectory: Trajectory) -> str | None:
         """The final reply's query, or the last query run when the episode ended at the turn limit with no reply."""
         if trajectory.info.get(COMPLETED_KEY):
             return find_final_sql(trajectory.info.get("final_response", ""))
-        return trajectory.info.get(LAST_QUERY_KEY) if trajectory.num_turns >= self.max_turns else None
+        return trajectory.info[LAST_QUERY_KEY] if self._is_graded_on_last_query(trajectory) else None
 
     def _final_answer(self, trajectory: Trajectory) -> str | None:
         return self._graded_query(trajectory)
