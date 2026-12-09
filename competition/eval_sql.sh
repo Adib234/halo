@@ -10,7 +10,7 @@
 # lie outside the repository.
 set -euo pipefail
 
-HF_DATA_REPO="${HF_DATA_REPO:-adibadib42/halo-sql-data}"   # dataset repo holding the layout below; private until the final push
+HF_DATA_REPO="${HF_DATA_REPO:-adib233/halo-sql-data}"   # dataset repo holding the layout below; private until the final push
 TRAINING_CONFIG="examples/grpo/environmental/gemma4/vllm/gemma4-26b-a4b-sql-lora-ep1.yaml"
 QUERY_TIMEOUT=60
 TEMPERATURE=1.0
@@ -18,11 +18,11 @@ TOP_P=0.95
 
 # split -> "questions file in the repo|database directory in the repo". Edit here when the repo layout changes.
 declare -A SPLITS=(
-  [bird]="sql-dataset-v2/bird_test.jsonl|bird"
-  [synsql]="sql-dataset-v2/synsql_test.jsonl|synsql"
-  [messy]="sql-dataset-v2/messy_test.jsonl|messy"
-  [val_synsql]="sql-dataset-v2/val_synsql.jsonl|synsql"
-  [val_bird]="sql-dataset-v2/val_bird.jsonl|bird_train"
+  [bird]="sql-dataset-v3/bird_test.jsonl|bird"
+  [synsql]="sql-dataset-v3/synsql_test.jsonl|synsql"
+  [messy]="sql-dataset-v3/messy_test.jsonl|messy"
+  [val_synsql]="sql-dataset-v3/synsql_validation.jsonl|synsql"
+  [val_bird]="sql-dataset-v3/bird_validation.jsonl|bird_train"
 )
 
 usage() {
