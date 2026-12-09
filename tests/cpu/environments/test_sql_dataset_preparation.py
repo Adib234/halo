@@ -67,6 +67,20 @@ def test_held_out_database_falls_back_to_its_next_valid_candidate(tmp_path):
     assert len(first_valid_per_database(by_database, {"a", "b", "c"}, "salt", str(tmp_path), 1, **_LIMITS)) == 1
 
 
+@pytest.mark.parametrize(
+    "clock",
+    ["julianday('now')", "DATE('now', '-5 years')", "strftime('%Y', 'NOW')", "CURRENT_DATE", "current_timestamp"],
+)
+def test_a_reference_that_reads_the_clock_is_never_kept(tmp_path, clock):
+    _database(tmp_path, "a")
+    reads_clock = _row("a", "0", f"SELECT x FROM t WHERE x = 0 AND {clock} IS NOT NULL")
+    rows = first_valid_per_database({"a": [reads_clock]}, {"a"}, "salt", str(tmp_path), 10, **_LIMITS)
+    assert rows == []
+    fallback = _row("a", "1", _VALID)
+    rows = first_valid_per_database({"a": [reads_clock, fallback]}, {"a"}, "salt", str(tmp_path), 10, **_LIMITS)
+    assert [row["source_id"] for row in rows] == ["1"]
+
+
 def test_unusable_bird_train_databases_are_missing_or_too_large(tmp_path):
     _database(tmp_path, "small", rows=1)
     _database(tmp_path, "large", rows=5000)

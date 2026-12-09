@@ -27,6 +27,7 @@ from halo.environments.tasks.sql import QueryError, render_sql_task, resolve_dat
 _KNOWLEDGE_MARKER = "\n\nExternal Knowledge:\n"
 _QUESTION_MARKER = "\n\nQuestion:\n"
 _WORD = re.compile(r"[a-z0-9]+")
+_READS_CLOCK = re.compile(r"'now'|\bcurrent_(?:date|time|timestamp)\b", re.IGNORECASE)
 
 
 def _open(path: str):
@@ -59,7 +60,11 @@ def _shingles(text: str, size: int = 5) -> frozenset[tuple[str, ...]]:
 
 
 def _reference_rows(database_path: Path, sql: str, *, timeout: float, max_rows: int) -> int | None:
-    """The row count of a reference that runs and returns 1 to ``max_rows`` rows, else ``None``."""
+    """The row count of a reference that runs and returns 1 to ``max_rows`` rows, else ``None``. A reference that
+    reads the clock (``'now'``, ``CURRENT_DATE``) is ``None`` too: its rows change with the day it runs, so a later
+    rerun would grade the same answer differently."""
+    if _READS_CLOCK.search(sql):
+        return None
     try:
         rows = result_set(database_path, sql, timeout=timeout, max_rows=max_rows)
     except QueryError:
