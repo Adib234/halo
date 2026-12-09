@@ -7,7 +7,7 @@ dataset=$1 run_name=$2
 shift 2
 cd "$CODE_DIR"
 # The weight-sync rendezvous address the server dials back to: this job's own alias in the group.
-export VLLM_GROUP_HOST="${HF_NETWORK_GROUP_PREFIX}$TRAINER_ALIAS"
+export VLLM_GROUP_HOST="${HF_NETWORK_GROUP_PREFIX-}$TRAINER_ALIAS"
 export NCCL_IB_DISABLE=1 NCCL_NET=Socket NCCL_SOCKET_IFNAME=^lo,docker,veth NCCL_DEBUG=WARN
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 echo "[trainer] $(date -u +%FT%TZ) self=$VLLM_GROUP_HOST ($(getent ahostsv4 "$VLLM_GROUP_HOST" | awk '{print $1}' | sort -u | xargs))" \

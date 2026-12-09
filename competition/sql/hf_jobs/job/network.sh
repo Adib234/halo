@@ -1,7 +1,9 @@
 # Sourced by the trainer and eval entries: the server URL in the network group, a wait for its /health, and the
 # rendered training config.
 
-SERVER_HOST="${HF_NETWORK_GROUP_PREFIX:?not in a network group}$SERVER_ALIAS"
+[[ -n "${HF_NETWORK_GROUP_HOSTNAME:-}" ]] || { echo "not in a network group" >&2; exit 1; }
+# The prefix can be empty: the group's DNS search domain then resolves the bare alias.
+SERVER_HOST="${HF_NETWORK_GROUP_PREFIX-}$SERVER_ALIAS"
 SERVER_URL="http://$SERVER_HOST:$SERVER_PORT"
 RUN_CONFIG=/tmp/run-config.yaml
 
