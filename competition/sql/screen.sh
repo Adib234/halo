@@ -5,7 +5,7 @@
 #   bash competition/sql/screen.sh --base_url http://localhost:8000/v1 --model <served-name> \
 #       --candidates train_candidates.jsonl --out /tmp/screen [--database_root DIR] [--limit N]
 #
-# Samples under the training recipe's rollout contract (thinking off, temperature 1.0). Writes screen.json, unsolved.jsonl,
+# MAX_WORKERS (default 32) sets the concurrent episodes. Samples under the training recipe's rollout contract (thinking off, temperature 1.0). Writes screen.json, unsolved.jsonl,
 # screen2.json, train.jsonl and train.report.json to --out.
 set -euo pipefail
 
@@ -41,7 +41,7 @@ screen() {  # screen <candidates file> <results file> <num_examples>
     --env_type sql --training_config "$TRAINING_CONFIG" \
     --dataset "$1" --prompt_field prompt --answer_field answer --context_fields db_id --id_field source_id \
     "${ENV_KWARGS[@]}" --base_url "$BASE_URL" --model "$MODEL" \
-    --num_samples "$SAMPLES" --num_examples "$3" --output_path "$2"
+    --num_samples "$SAMPLES" --num_examples "$3" --output_path "$2" --max_workers "${MAX_WORKERS:-32}"
 }
 select_rows() { python scripts/environments/preparation/select_sql_training_rows.py --candidates "$CANDIDATES" --screen_results "$OUT/screen.json" "$@"; }
 

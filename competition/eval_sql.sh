@@ -102,7 +102,7 @@ ARGS=(
   --env_kwargs "{\"database_root\": \"$DATABASE_ROOT\", \"query_timeout\": $QUERY_TIMEOUT}"
   --base_url "$BASE_URL" --model "$MODEL"
   --temperature "$TEMPERATURE" --top_p "$TOP_P" --seed "$SEED"
-  --num_examples "$LIMIT" --num_samples 1
+  --num_examples "$LIMIT" --num_samples 1 --max_workers "${MAX_WORKERS:-32}"
   --output_path "$RESULTS"
   --save_trajectories "$OUT/trajectories_${SPLIT}_seed${SEED}.jsonl"
 )
