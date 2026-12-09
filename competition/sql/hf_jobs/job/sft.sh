@@ -18,5 +18,9 @@ PY
 nvidia-smi --query-gpu=timestamp,memory.used,utilization.gpu --format=csv,noheader -l "${GPU_LOG_SECONDS:-30}" \
   | sed -u 's/^/[gpu] /' &
 echo "[sft] $(date -u +%FT%TZ) launching dataset=$dataset run=$run_name"
-exec torchrun --nproc_per_node=1 scripts/training/sft.py /tmp/sft-run.yaml \
+torchrun --nproc_per_node=1 scripts/training/sft.py /tmp/sft-run.yaml \
   --output_dir="/outputs/$run_name" "$@"
+echo "[sft] $(date -u +%FT%TZ) training exited 0; flushing bucket mount"
+sync
+sleep "${BUCKET_FLUSH_SECONDS:-300}"
+echo "[sft] $(date -u +%FT%TZ) done"
