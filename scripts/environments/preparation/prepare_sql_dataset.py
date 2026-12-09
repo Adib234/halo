@@ -1,13 +1,16 @@
 #!/usr/bin/env python
-"""Build the ``sql`` environment's datasets: SynSQL training candidates, a SynSQL test on held-out databases and the
-BIRD mini-dev SQLite test, every prompt rendered by ``render_sql_task``. No database is in both training and a test
-split, and training questions that duplicate or nearly duplicate a test question are dropped.
+"""Build the ``sql`` environment's datasets: SynSQL and BIRD-train training candidates, a validation split on
+held-out SynSQL and BIRD-train databases, a SynSQL test on held-out databases and the BIRD mini-dev SQLite test,
+every prompt rendered by ``render_sql_task``. No database is in two splits, validation questions that duplicate or
+nearly duplicate a test question are dropped, and so are training questions that duplicate a validation or test one.
 
     python scripts/environments/preparation/prepare_sql_dataset.py \\
         --synsql_parquet hf://datasets/uiuc-kang-lab/RLVR-SynSQL-2.5M/data.parquet \\
         --synsql_database_root <dir>/databases \\
         --bird_questions hf://datasets/birdsql/bird_mini_dev/data/mini_dev_sqlite.jsonl \\
-        --bird_database_root <dir>/MINIDEV/dev_databases --output_dir <dir>/sql-dataset
+        --bird_database_root <dir>/MINIDEV/dev_databases \\
+        --bird_train_questions hf://datasets/birdsql/bird23-train-filtered/data/train-00000-of-00001.jsonl \\
+        --bird_train_database_root <dir>/train_databases --output_dir <dir>/sql-dataset
 """
 
 import argparse
@@ -89,6 +92,27 @@ def read_synsql(path: str, *, keep_fraction: float) -> dict[str, list[dict]]:
     return by_database
 
 
+def first_valid_per_database(
+    by_database: dict[str, list[dict]],
+    databases: set[str],
+    salt: str,
+    database_root: str,
+    count: int,
+    *,
+    timeout: float,
+    max_rows: int,
+) -> list[dict]:
+    """One row from each of up to ``count`` databases, in a stable order of databases: the first candidate, in a
+    stable order of candidates, whose reference runs. A database none of whose candidates runs gives no row."""
+    rows = []
+    for db in sorted(databases, key=lambda db: _fraction(salt, db)):
+        if len(rows) == count:
+            break
+        ordered = sorted(by_database[db], key=lambda row: _fraction(salt, row["source_id"]))
+        rows += build_rows(ordered, database_root, 1, timeout=timeout, max_rows=max_rows)
+    return rows
+
+
 def build_rows(candidates: list[dict], database_root: str, count: int, *, timeout: float, max_rows: int) -> list[dict]:
     """The first ``count`` candidates whose reference runs, with their rendered prompts."""
     rows = []
@@ -133,6 +157,51 @@ def read_bird(path: str, database_root: str, *, timeout: float) -> tuple[list[di
     return rows, dropped
 
 
+def read_bird_train(path: str) -> dict[str, list[dict]]:
+    """Every BIRD train question, grouped by database; ``source_id`` is the question's line number in the file."""
+    by_database: dict[str, list[dict]] = {}
+    with _open(path) as handle:
+        for index, line in enumerate(handle):
+            item = json.loads(line)
+            by_database.setdefault(item["db_id"], []).append(
+                {
+                    "db_id": item["db_id"],
+                    "question": item["question"],
+                    "evidence": item.get("evidence", ""),
+                    "answer": item["SQL"],
+                    "source": "bird_train",
+                    "source_id": f"bird_train-{index}",
+                }
+            )
+    return by_database
+
+
+def unusable_databases(database_root: str, databases: set[str], *, max_bytes: int) -> dict[str, str]:
+    """``db_id`` -> why it is left out: its file is missing, or larger than ``max_bytes``."""
+    unusable = {}
+    for db in sorted(databases):
+        try:
+            size = resolve_database_path(database_root, db).stat().st_size
+        except FileNotFoundError:
+            unusable[db] = "missing"
+            continue
+        if size > max_bytes:
+            unusable[db] = f"{size} bytes"
+    return unusable
+
+
+def check_disjoint_databases(splits: dict[str, list[dict]]) -> None:
+    """Raises when a database has rows in two splits."""
+    owner: dict[str, str] = {}
+    shared = set()
+    for name, rows in splits.items():
+        for db in {row["db_id"] for row in rows}:
+            if owner.setdefault(db, name) != name:
+                shared.add(f"{db} ({owner[db]}, {name})")
+    if shared:
+        raise RuntimeError(f"Databases in two splits: {sorted(shared)[:10]}")
+
+
 def drop_overlap(train: list[dict], tests: list[dict], *, threshold: float) -> tuple[list[dict], list[dict]]:
     """Training rows whose question or reference query duplicates a test row, or whose question's word 5-grams
     overlap a test question's at Jaccard ``threshold`` or more, are dropped; returns the kept rows and the drops."""
@@ -164,10 +233,27 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--bird_questions", required=True, help="BIRD mini-dev SQLite JSONL: a local path or hf:// path.")
     p.add_argument("--bird_database_root", required=True, help="BIRD mini-dev dev_databases/ directory.")
     p.add_argument(
+        "--bird_train_questions",
+        required=True,
+        help="BIRD train JSONL (db_id, question, evidence, SQL): local or hf://.",
+    )
+    p.add_argument("--bird_train_database_root", required=True, help="BIRD train_databases/ directory.")
+    p.add_argument(
         "--output_dir", required=True, help="Where the JSONL splits, the overlap drops and manifest.json go."
     )
     p.add_argument("--train_candidates", type=int, default=3000, help="Training candidates, one per database.")
     p.add_argument("--synsql_test", type=int, default=500, help="SynSQL test questions, one per held-out database.")
+    p.add_argument(
+        "--synsql_validation", type=int, default=150, help="SynSQL validation questions, one per unused database."
+    )
+    p.add_argument("--bird_train_candidates", type=int, default=2000, help="BIRD train training candidates.")
+    p.add_argument("--bird_validation", type=int, default=150, help="BIRD train validation questions.")
+    p.add_argument(
+        "--bird_validation_databases", type=int, default=9, help="BIRD train databases held out for validation."
+    )
+    p.add_argument(
+        "--max_database_bytes", type=int, default=2**30, help="BIRD train databases larger than this are left out."
+    )
     p.add_argument("--test_database_fraction", type=float, default=0.02, help="SynSQL databases held out.")
     p.add_argument("--keep_fraction", type=float, default=0.02, help="Share of SynSQL rows read as candidates.")
     p.add_argument("--max_reference_rows", type=int, default=1000, help="Cap on a SynSQL reference's rows.")
@@ -195,8 +281,8 @@ def main() -> None:
         return sorted(firsts, key=lambda row: _fraction(salt, row["db_id"]))
 
     limits = {"timeout": args.query_timeout, "max_rows": args.max_reference_rows}
-    synsql_test = build_rows(
-        one_per_database(held_out, "synsql-test"), args.synsql_database_root, args.synsql_test, **limits
+    synsql_test = first_valid_per_database(
+        by_database, held_out, "synsql-test", args.synsql_database_root, args.synsql_test, **limits
     )
     train = build_rows(
         one_per_database(set(by_database) - held_out, "synsql-train"),
@@ -204,28 +290,76 @@ def main() -> None:
         args.train_candidates,
         **limits,
     )
-    bird_test, bird_dropped = read_bird(args.bird_questions, args.bird_database_root, timeout=args.bird_query_timeout)
-    train, overlap = drop_overlap(train, synsql_test + bird_test, threshold=args.overlap_threshold)
-
-    shared = {row["db_id"] for row in train} & (
-        {row["db_id"] for row in synsql_test} | {r["db_id"] for r in bird_test}
+    unused = set(by_database) - held_out - {row["db_id"] for row in train}
+    synsql_validation = first_valid_per_database(
+        by_database, unused, "synsql-validation", args.synsql_database_root, args.synsql_validation, **limits
     )
-    if shared:
-        raise RuntimeError(f"Databases in both training and test splits: {sorted(shared)[:10]}")
+    bird_test, bird_dropped = read_bird(args.bird_questions, args.bird_database_root, timeout=args.bird_query_timeout)
 
-    _write(train, output / "train_candidates.jsonl")
-    _write(synsql_test, output / "synsql_test.jsonl")
-    _write(bird_test, output / "bird_test.jsonl")
-    _write(overlap, output / "overlap_dropped.jsonl")
+    bird_train_by_database = read_bird_train(args.bird_train_questions)
+    excluded = unusable_databases(
+        args.bird_train_database_root, set(bird_train_by_database), max_bytes=args.max_database_bytes
+    )
+    usable = sorted(set(bird_train_by_database) - set(excluded), key=lambda db: _fraction("bird-validation-db", db))
+    bird_validation_databases = usable[: args.bird_validation_databases]
+    bird_limits = {"timeout": args.bird_query_timeout, "max_rows": args.max_reference_rows}
+
+    def bird_train_rows(databases: list[str], salt: str) -> list[dict]:
+        rows = [row for db in databases for row in bird_train_by_database[db]]
+        return sorted(rows, key=lambda row: _fraction(salt, row["source_id"]))
+
+    tests = synsql_test + bird_test
+    validation_candidates, bird_validation_overlap = drop_overlap(
+        bird_train_rows(bird_validation_databases, "bird-validation"), tests, threshold=args.overlap_threshold
+    )
+    bird_validation = build_rows(
+        validation_candidates, args.bird_train_database_root, args.bird_validation, **bird_limits
+    )
+    synsql_validation, synsql_validation_overlap = drop_overlap(
+        synsql_validation, tests, threshold=args.overlap_threshold
+    )
+    held_out_rows = tests + synsql_validation + bird_validation
+    bird_train_candidates, bird_train_overlap = drop_overlap(
+        bird_train_rows(usable[args.bird_validation_databases :], "bird-train"),
+        held_out_rows,
+        threshold=args.overlap_threshold,
+    )
+    bird_train = build_rows(
+        bird_train_candidates, args.bird_train_database_root, args.bird_train_candidates, **bird_limits
+    )
+    train, overlap = drop_overlap(train, held_out_rows, threshold=args.overlap_threshold)
+
+    splits = {
+        "train_candidates": train,
+        "bird_train_candidates": bird_train,
+        "synsql_validation": synsql_validation,
+        "bird_validation": bird_validation,
+        "synsql_test": synsql_test,
+        "bird_test": bird_test,
+    }
+    check_disjoint_databases(splits)
+
+    dropped = {
+        "train_candidates": overlap,
+        "bird_train_candidates": bird_train_overlap,
+        "synsql_validation": synsql_validation_overlap,
+        "bird_validation": bird_validation_overlap,
+    }
+    for name, rows in splits.items():
+        _write(rows, output / f"{name}.jsonl")
+    _write([row for rows in dropped.values() for row in rows], output / "overlap_dropped.jsonl")
     manifest = {
         "args": vars(args),
         "synsql_databases_read": len(by_database),
         "synsql_databases_held_out": len(held_out),
-        "train_candidates": len(train),
-        "synsql_test": len(synsql_test),
-        "bird_test": len(bird_test),
+        **{name: len(rows) for name, rows in splits.items()},
         "bird_dropped_reference_failed": bird_dropped,
-        "train_dropped_overlap": len(overlap),
+        "bird_train_questions_read": sum(map(len, bird_train_by_database.values())),
+        "bird_train_databases_read": len(bird_train_by_database),
+        "bird_train_excluded_databases": excluded,
+        "bird_train_questions_excluded_database": sum(len(bird_train_by_database[db]) for db in excluded),
+        "bird_validation_databases": bird_validation_databases,
+        "dropped_overlap": {name: len(rows) for name, rows in dropped.items()},
         "shared_databases": 0,
     }
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
