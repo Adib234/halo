@@ -36,6 +36,7 @@ context_fields:
 environment_kwargs:
   database_root: /data/synsql  # <db_id>/<db_id>.sqlite for every training database, on the trainer node
   query_timeout: 10
+  max_observation_chars: 4000  # about 1k tokens per tool result; a longer one is cut with a marker
   max_length_cutoff_recoveries: 1
 
 # --- Rewards ---
