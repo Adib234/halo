@@ -54,7 +54,9 @@ def _stable_call_id(seed_text: str) -> str:
     return "call_" + hashlib.sha256(seed_text.encode()).hexdigest()[:16]
 
 
-def _normalize_message(msg: dict[str, Any], max_obs_chars: int) -> dict[str, Any] | None:
+def _normalize_message(
+    msg: dict[str, Any], max_obs_chars: int, *, allowed_tools: frozenset[str] = frozenset({"execute_sql"})
+) -> dict[str, Any] | None:
     """Clean one message to the uniform schema expected by PyArrow and gemma4-chat.jinja."""
     role = msg.get("role")
     if role not in ("system", "user", "assistant", "tool"):
@@ -81,7 +83,7 @@ def _normalize_message(msg: dict[str, Any], max_obs_chars: int) -> dict[str, Any
         for idx, tc in enumerate(raw_tcs):
             fn = tc.get("function") or {}
             name = fn.get("name")
-            if name != "execute_sql":
+            if name not in allowed_tools:
                 return None
             args = fn.get("arguments")
             if isinstance(args, str):
@@ -89,15 +91,18 @@ def _normalize_message(msg: dict[str, Any], max_obs_chars: int) -> dict[str, Any
                     args = json.loads(args)
                 except json.JSONDecodeError:
                     return None
-            if not isinstance(args, dict) or not isinstance(args.get("query"), str):
+            if not isinstance(args, dict):
                 return None
+            if name == "execute_sql" and not isinstance(args.get("query"), str):
+                return None
+            clean_args = {"query": args["query"]} if name == "execute_sql" else args
             clean_tcs.append(
                 {
                     "id": str(tc.get("id") or f"call_{idx}"),
                     "type": "function",
                     "function": {
-                        "name": "execute_sql",
-                        "arguments": {"query": args["query"]},
+                        "name": name,
+                        "arguments": clean_args,
                     },
                 }
             )
@@ -177,6 +182,14 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--messy_db_root", type=Path, required=True)
     p.add_argument("--general_replay", type=Path, required=True)
     p.add_argument(
+        "--native_math_trajectories", type=Path, default=None, help="Optional winning native_math trajectory JSONL."
+    )
+    p.add_argument(
+        "--json_string_columns",
+        action="store_true",
+        help="Serialize messages and tools as JSON strings for mixed-tool schemas.",
+    )
+    p.add_argument(
         "--held_out_splits", nargs="+", type=Path, required=True, help="Validation + test JSONLs for leak guard."
     )
     p.add_argument("--max_bird_gold", type=int, default=3200)
@@ -195,7 +208,7 @@ def _row_chars(row: dict[str, Any]) -> int:
     for m in row["messages"]:
         total += len(m.get("content") or "")
         for tc in m.get("tool_calls") or []:
-            total += len(tc["function"]["arguments"]["query"])
+            total += len(json.dumps(tc["function"]["arguments"]))
     return total
 
 
@@ -284,19 +297,53 @@ def main() -> None:
     syn_gold = _gold_from_pool(syn_rows, args.max_synsql_gold)
     messy_gold = _gold_from_pool(ms_rows, args.max_messy_gold, db_root=args.messy_db_root)
 
-    # 3. General-skill replay.
+    # 3. General-skill replay + optional on-policy native_math tool-use replay.
     general_rows = [
         {"messages": r["messages"], "tools": []}
         for r in _load_jsonl(args.general_replay)
         if _row_chars(r) <= args.max_chars_row
     ]
 
-    all_rows = teacher_rows + bird_gold + syn_gold + messy_gold + general_rows
+    native_math_rows: list[dict[str, Any]] = []
+    if args.native_math_trajectories and args.native_math_trajectories.is_file():
+        nm_records = _load_jsonl(args.native_math_trajectories)
+        nm_tools: list[dict[str, Any]] = []
+        for rec in nm_records:
+            if rec.get("type") in ("meta", "header") and rec.get("tools"):
+                nm_tools = rec["tools"]
+                break
+        allowed_nm = frozenset(t["function"]["name"] for t in nm_tools if isinstance(t, dict) and "function" in t)
+        for ep in nm_records:
+            if ep.get("type") != "episode" or not ep.get("success"):
+                continue
+            cleaned: list[dict[str, Any]] = []
+            ok = True
+            for m in ep.get("messages") or []:
+                cm = _normalize_message(m, args.max_obs_chars, allowed_tools=allowed_nm)
+                if cm is None:
+                    ok = False
+                    break
+                cleaned.append(cm)
+            if not ok or len(cleaned) < 3 or cleaned[-1]["role"] != "assistant" or cleaned[-1].get("tool_calls"):
+                continue
+            item = {"messages": cleaned, "tools": nm_tools}
+            if _row_chars(item) <= args.max_chars_row:
+                native_math_rows.append(item)
+
+    all_rows = teacher_rows + bird_gold + syn_gold + messy_gold + general_rows + native_math_rows
     rng.shuffle(all_rows)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("w") as handle:
         for row in all_rows:
-            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+            out_row = (
+                {
+                    "messages": json.dumps(row["messages"], ensure_ascii=False),
+                    "tools": json.dumps(row["tools"], ensure_ascii=False),
+                }
+                if args.json_string_columns
+                else row
+            )
+            handle.write(json.dumps(out_row, ensure_ascii=False) + "\n")
 
     report = {
         "total_rows": len(all_rows),
@@ -306,6 +353,7 @@ def main() -> None:
         "synsql_gold_2turn": len(syn_gold),
         "messy_gold_2turn": len(messy_gold),
         "general_replay": len(general_rows),
+        "native_math_replay": len(native_math_rows),
         "held_out_dbs_checked": len(held_dbs),
     }
     args.report.write_text(json.dumps(report, indent=2) + "\n")

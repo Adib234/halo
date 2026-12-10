@@ -15,8 +15,8 @@ test_size: 0.02
 
 # --- LoRA (all language-model linear projections; vision/audio Gemma4ClippableLinear are auto-excluded by Halo) ---
 use_peft: true
-lora_r: 64
-lora_alpha: 128
+lora_r: 32
+lora_alpha: 64
 lora_target_modules:
 - q_proj
 - k_proj
@@ -33,13 +33,14 @@ max_length: 12288
 liger_kernel_config:
   fused_linear_cross_entropy: true
 
-# --- Training (3.0 epochs by default; saves each epoch for validation checkpoint selection) ---
+# --- Training (2 epochs at a conservative LoRA LR with on-policy general + native_math self-replay) ---
 per_device_train_batch_size: 1
 per_device_eval_batch_size: 1
 gradient_accumulation_steps: 16
+num_train_epochs: 2.0
 
 # --- Optimizer & LR schedule ---
-learning_rate: 1.0e-04
+learning_rate: 4.0e-05
 lr_scheduler_type: cosine
 warmup_steps: 0.05
 weight_decay: 0.01
@@ -47,7 +48,7 @@ weight_decay: 0.01
 # --- Checkpointing & evaluation ---
 save_strategy: epoch
 eval_strategy: epoch
-save_total_limit: 3
+save_total_limit: 2
 save_only_model: true
 output_dir: checkpoints/gemma-4-e4b-sql-sft-lora
 
