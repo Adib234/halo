@@ -39,7 +39,7 @@ per_device_eval_batch_size: 1
 gradient_accumulation_steps: 16
 
 # --- Optimizer & LR schedule ---
-learning_rate: 7.0e-05
+learning_rate: 5.5e-05
 lr_scheduler_type: cosine
 warmup_steps: 0.05
 weight_decay: 0.01

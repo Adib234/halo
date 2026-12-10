@@ -109,9 +109,10 @@ def _normalize_message(
         out: dict[str, Any] = {"role": "assistant", "content": content}
         if clean_tcs:
             out["tool_calls"] = clean_tcs
-            # Gemma 4's chat template renders tool_calls before content; drop stray pre-call text so
-            # every tool turn matches the template's serving format.
-            out["content"] = ""
+            # Only strip pre-call text on execute_sql turns; non-SQL tool replay (e.g. native_math) keeps its
+            # intermediate reasoning text alongside tool calls.
+            if all(tc["function"]["name"] == "execute_sql" for tc in clean_tcs):
+                out["content"] = ""
         return out
 
     return {"role": role, "content": content}
