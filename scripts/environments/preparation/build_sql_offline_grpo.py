@@ -37,10 +37,20 @@ def _msg_key(msg: dict[str, Any]) -> str:
 def _clean_episode_messages(ep: dict[str, Any], max_obs_chars: int) -> list[dict[str, Any]] | None:
     raw = ep.get("messages") or []
     msgs: list[dict[str, Any]] = []
+    # Canonicalize random server-assigned tool_call_ids (e.g. chatcmpl-tool-...) so rollouts that make the same
+    # exploration calls share identical prefixes for post-observation divergence grouping.
+    id_map: dict[str, str] = {}
     for m in raw:
         c = _normalize_message(m, max_obs_chars)
         if c is None:
             return None
+        if c["role"] == "assistant" and c.get("tool_calls"):
+            for tc in c["tool_calls"]:
+                old_id = tc["id"]
+                new_id = id_map.setdefault(old_id, f"call_{len(id_map)}")
+                tc["id"] = new_id
+        elif c["role"] == "tool":
+            c["tool_call_id"] = id_map.get(c["tool_call_id"], c["tool_call_id"])
         msgs.append(c)
     if len(msgs) < 3 or msgs[0]["role"] != "system" or msgs[1]["role"] != "user":
         return None
