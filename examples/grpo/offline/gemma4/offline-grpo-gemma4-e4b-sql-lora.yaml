@@ -1,0 +1,62 @@
+# Offline GRPO (Stage 2) — Gemma-4 E4B on on-policy execution-verified SQL decision groups (DAPO + KL anchor to
+# Stage 1 SFT base). Runs on 1 GPU with all-linear language-model LoRA (vision/audio towers auto-excluded).
+# Keeps E4B's stock chat template.
+# Launch: torchrun --nproc_per_node=1 scripts/training/grpo/offline.py <this config>
+
+# --- Model (overridden at launch to the merged Stage-1 SFT checkpoint) ---
+model_name_or_path: google/gemma-4-E4B-it
+attn_implementation: sdpa  # global_head_dim=512; mem-efficient SDPA auto-forced; audio tower stays eager
+
+# --- Dataset ---
+dataset:
+- /data/offline_grpo/e4b_sql_offline_grpo.jsonl
+tools_field: tools
+test_size: 0.03
+
+# --- LoRA (all language-model linear projections; PEFT disable_adapter serves as the KL reference) ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- gate_proj
+- up_proj
+- down_proj
+
+# --- Offline GRPO Hyperparameters ---
+loss_type: dapo
+kl_beta: 0.04                      # k3 KL anchor to Stage-1 SFT weights so general skills do not drift
+use_chunked_grpo_logprobs: true    # required for Gemma 4's 262k vocab
+initial_min_log_prob: -0.5
+
+# --- Sequence Lengths ---
+max_prompt_length: 8192
+max_completion_length: 1024
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+num_train_epochs: 2.0
+gradient_accumulation_steps: 8
+learning_rate: 1.0e-05
+weight_decay: 0.01
+lr_scheduler_type: cosine
+warmup_steps: 0.05
+
+# --- Output ---
+output_dir: checkpoints/offline-grpo-gemma4-e4b-sql-lora
+save_strategy: epoch
+eval_strategy: epoch
+save_total_limit: 2
+save_only_model: true
+
+# --- Logging & Data ---
+logging_steps: 1
+logging_first_step: true
+generate_eval_examples: false
+dataloader_num_workers: 2
+remove_unused_columns: false
+dataloader_drop_last: true
