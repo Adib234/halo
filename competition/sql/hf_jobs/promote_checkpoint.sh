@@ -10,7 +10,7 @@ subpath=${1:?need bucket subpath, e.g. sft-r1/checkpoint-114}
 target=${2:?need target HF model repo, e.g. adib233/gemma4-sql-sft-ep1}
 msg=${3:-"Promote merged checkpoint from $RUNS_BUCKET/$subpath"}
 
-hf repo create "$target" --repo-type model --private --exist-ok >/dev/null
+hf repos create "$target" --repo-type model --private --exist-ok >/dev/null
 cmd='set -euo pipefail
 src="/outputs/$1" target="$2" msg="$3"
 test -d "$src" || { echo "missing $src" >&2; ls -la /outputs >&2; exit 1; }
@@ -21,7 +21,7 @@ import sys
 from huggingface_hub import HfApi
 src, target, msg = sys.argv[1:]
 api = HfApi()
-api.upload_folder(folder_path=src, repo_id=target, repo_type="model", commit_message=msg, ignore_patterns=["optimizer*", "rng_state*", "scheduler*", "trainer_state*", "prefetch_*"])
+api.upload_folder(folder_path=src, repo_id=target, repo_type="model", commit_message=msg, ignore_patterns=["optimizer*", "rng_state*", "scheduler*", "trainer_state*", "prefetch_*", "resume_adapter*"])
 print("[promote] DONE", target)
 PY'
 

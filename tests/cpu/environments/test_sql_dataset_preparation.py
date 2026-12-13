@@ -189,3 +189,7 @@ def test_build_keeps_every_split_on_its_own_databases(tmp_path, monkeypatch):
     assert manifest["bird_train_excluded_databases"] == {"absent": "missing"}
     assert all(row["answer"].startswith(_VALID) for rows in splits.values() for row in rows if row["db_id"] != "dev")
     assert manifest["dropped_overlap"] == dict.fromkeys(manifest["dropped_overlap"], 0)
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

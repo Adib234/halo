@@ -204,3 +204,7 @@ def _dummy_row(source_id):
         "source": "synsql",
         "source_id": source_id,
     }
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

@@ -47,7 +47,9 @@ def build_prompt_files(work_dir: Path, n_uc: int, n_arc: int, n_gsm: int) -> tup
     for sub in ("ARC-Challenge", "ARC-Easy"):
         ds = load_dataset("allenai/ai2_arc", sub, split="train")
         for idx, r in enumerate(ds):
-            ch = "\n".join(f"{lbl}. {txt}" for lbl, txt in zip(r["choices"]["label"], r["choices"]["text"]))
+            ch = "\n".join(
+                f"{lbl}. {txt}" for lbl, txt in zip(r["choices"]["label"], r["choices"]["text"], strict=True)
+            )
             q = r["question"]
             prompts.append(
                 {
@@ -64,7 +66,8 @@ def build_prompt_files(work_dir: Path, n_uc: int, n_arc: int, n_gsm: int) -> tup
     with gen_path.open("w") as f:
         for p in prompts:
             f.write(json.dumps(p) + "\n")
-    print(f"Prepared prompts: gsm8k_train={n_gsm}, ultrachat={n_uc}, arc={arc_added}", flush=True)
+    sys.stdout.write(f"Prepared prompts: gsm8k_train={n_gsm}, ultrachat={n_uc}, arc={arc_added}\n")
+    sys.stdout.flush()
     return gsm_path, gen_path
 
 
@@ -101,7 +104,8 @@ async def generate_general(base_url: str, model: str, gen_path: Path, out_path: 
     with out_path.open("w") as f:
         for x in results:
             f.write(json.dumps(x, ensure_ascii=False) + "\n")
-    print(f"general_self kept: {len(results)}/{len(rows)}", flush=True)
+    sys.stdout.write(f"general_self kept: {len(results)}/{len(rows)}\n")
+    sys.stdout.flush()
     return len(results)
 
 
@@ -160,7 +164,8 @@ def main() -> None:
         raise SystemExit(f"native_math eval_env failed with rc={rc}")
     rows = json.loads((args.out_dir / "native_math.json").read_text())
     ok = sum(bool(r["samples"][0].get("success")) for r in rows)
-    print(f"native_math self-replay solved: {ok}/{len(rows)}", flush=True)
+    sys.stdout.write(f"native_math self-replay solved: {ok}/{len(rows)}\n")
+    sys.stdout.flush()
 
 
 if __name__ == "__main__":

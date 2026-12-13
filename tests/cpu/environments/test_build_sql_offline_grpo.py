@@ -59,4 +59,4 @@ def test_drops_degenerate_or_identical_turn0_groups():
 
 
 if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))
+    raise SystemExit(pytest.main([__file__, "-v"]))

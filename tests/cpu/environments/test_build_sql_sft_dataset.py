@@ -76,4 +76,4 @@ def test_build_gold_two_turn_matches_gemma4_tool_schema():
 
 
 if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))
+    raise SystemExit(pytest.main([__file__, "-v"]))
