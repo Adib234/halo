@@ -103,7 +103,7 @@ finetune:
     - "modal: google/gemma-4-E4B-it"
   eval_command: "bash competition/eval_sql.sh --base_url http://localhost:8000/v1 --model <model> --split bird --seed <seed> --out /tmp/sql-eval"
   eval_data: "adib233/halo-sql-data"
-  post: ""
+  post: "https://x.com/kachowpeng/status/2132227041064067206"
 
 # ------------------------------------------------------------------------------------------------------------
 # 6. Best-use tracks                                                               (anything in partner_tracks)
@@ -122,7 +122,7 @@ partner:
 # ------------------------------------------------------------------------------------------------------------
 # 7. Which submission is judged, and the rest                                                   (every track)
 # ------------------------------------------------------------------------------------------------------------
-final_review: false
+final_review: true
 trajectories: []
 builds_on:
   - "https://huggingface.co/google/gemma-4-E4B-it"
